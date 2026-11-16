@@ -41,6 +41,16 @@ public final class CaptureRunner: @unchecked Sendable {
     /// Cancelling the calling task cancels the capture at any point: before
     /// launch nothing is started, after launch the tool is terminated.
     public func run(_ mode: CaptureMode, target: RecordingTarget = .screen, preset: RecordingPreset = .quick) async -> CaptureResult? {
+        await run(mode, target: target, preset: preset, screenshot: nil)
+    }
+
+    /// Noninteractive, explicitly scoped capture for command-line callers.
+    public func runScreenshot(_ screenshot: ScreenshotTarget) async -> CaptureResult? {
+        await run(.fullScreen, target: .screen, preset: .quick, screenshot: screenshot)
+    }
+
+    private func run(_ mode: CaptureMode, target: RecordingTarget, preset: RecordingPreset,
+                     screenshot: ScreenshotTarget?) async -> CaptureResult? {
         let id = UUID().uuidString
         let scratch = scratchRoot.appendingPathComponent("QuickShot-\(id)", isDirectory: true)
         let process = Process()
@@ -72,7 +82,8 @@ public final class CaptureRunner: @unchecked Sendable {
 
         let output = scratch.appendingPathComponent(CaptureCommand.requestedFileName(for: mode))
         process.executableURL = executable
-        process.arguments = CaptureCommand.arguments(for: mode, target: target, preset: preset, output: output)
+        process.arguments = screenshot?.arguments(output: output)
+            ?? CaptureCommand.arguments(for: mode, target: target, preset: preset, output: output)
         process.standardOutput = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
 
@@ -107,6 +118,12 @@ public final class CaptureRunner: @unchecked Sendable {
         } catch {
             // Never delete what could not be inspected.
             return .failed("Could not read the capture in \(scratch.path): \(error.localizedDescription)")
+        }
+        if screenshot != nil && (Task.isCancelled || process.terminationStatus != 0) {
+            // An agent must never accept a partial file from a failed capture.
+            for file in files { try? FileManager.default.removeItem(at: file) }
+            rmdir(scratch.path)
+            return .failed("Capture exited with status \(process.terminationStatus). \(errorText.text)")
         }
         if !files.isEmpty { return .captured(files) }
 

@@ -29,6 +29,26 @@ The menu bar item offers the same capture actions when the window is closed.
 
 The shortcuts use Control Option on purpose: Snagit uses Control Shift S, R and V for its own captures and wins those keys whenever it is running.
 
+## Agent control without a daemon
+
+The `quickshot-cli` CLI checks capture permission, lists onscreen windows, and takes
+an explicitly targeted window or region screenshot. It returns JSON and exits;
+it does not read the clipboard or need an MCP server.
+
+```sh
+swift build --product quickshot-cli
+CLI="$(swift build --show-bin-path)/quickshot-cli"
+"$CLI" status
+"$CLI" windows
+# Substitute the window ID and PID from the list:
+"$CLI" capture --window WINDOW_ID --pid PID --output /absolute/new.png
+```
+
+Screen Recording permission is still required. The CLI checks its own access;
+the running GUI's grant may not cover a terminal-launched command. Existing
+files are never overwritten. See [agent capture commands and verification](docs/agent-capture.md)
+and the [repo-local agent skill](.agents/skills/quickshot-capture/SKILL.md).
+
 ## Clipboard library
 
 QuickShot also keeps a history of what you copy. Press Control Option V in any app, or choose **Show Clipboard** from the menu bar item or the Dock menu.

@@ -27,18 +27,22 @@ swift build -c release
 BINARY="$(swift build -c release --show-bin-path)/QuickShot"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers"
 cp "$BINARY" "$APP/Contents/MacOS/QuickShot"
+cp "$(dirname "$BINARY")/quickshot-cli" "$APP/Contents/Helpers/quickshot-cli"
 cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 
-SIGN_FLAGS=(--force --sign "$IDENTITY" --identifier "$BUNDLE_ID")
+SIGN_FLAGS=(--force --sign "$IDENTITY")
+HELPER_SIGN_FLAGS=(--force --sign "$IDENTITY")
 if [[ "$IDENTITY" != "-" ]]; then
     # Notarization needs the hardened runtime, a secure timestamp and the
     # entitlements the app relies on (the microphone, for Demo recordings).
     SIGN_FLAGS+=(--options runtime --timestamp --entitlements "$ROOT/Resources/QuickShot.entitlements")
+    HELPER_SIGN_FLAGS+=(--options runtime --timestamp)
 fi
-codesign "${SIGN_FLAGS[@]}" "$APP"
+codesign "${HELPER_SIGN_FLAGS[@]}" --identifier "$BUNDLE_ID.cli" "$APP/Contents/Helpers/quickshot-cli"
+codesign "${SIGN_FLAGS[@]}" --identifier "$BUNDLE_ID" "$APP"
 codesign --verify --strict "$APP"
 echo "Built $APP"
 
