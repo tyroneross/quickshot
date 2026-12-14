@@ -44,14 +44,15 @@ enum Thumbnails {
 /// A thumbnail for a capture.
 struct ThumbnailView: View {
     let item: CaptureItem
-    @State private var image: NSImage?
+    @State private var loaded: (key: String, image: NSImage)?
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
+        let key = Thumbnails.key(for: item.url, byteCount: item.byteCount, modified: item.modified) as String
         ZStack {
             Rectangle().fill(.quaternary)
-            if let image {
-                Image(nsImage: image)
+            if let loaded, loaded.key == key {
+                Image(nsImage: loaded.image)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                 if item.kind == .video {
@@ -69,13 +70,9 @@ struct ThumbnailView: View {
             }
         }
         // The task restarts when the file changes under the same name.
-        .task(id: Thumbnails.key(for: item.url, byteCount: item.byteCount, modified: item.modified)) {
-            // A cached picture shows at once, without a blank frame.
-            if let hit = Thumbnails.cached(for: item.url, byteCount: item.byteCount, modified: item.modified) {
-                image = hit
-            } else {
-                image = await Thumbnails.image(for: item.url, byteCount: item.byteCount, modified: item.modified, scale: displayScale)
-            }
+        .task(id: key) {
+            let image = await Thumbnails.image(for: item.url, byteCount: item.byteCount, modified: item.modified, scale: displayScale)
+            if !Task.isCancelled { loaded = image.map { (key, $0) } }
         }
     }
 }
@@ -84,17 +81,20 @@ struct ThumbnailView: View {
 struct FileThumbnailView: View {
     let url: URL
     let placeholder: AnyView
-    @State private var image: NSImage?
+    @State private var loaded: (key: String, image: NSImage)?
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         ZStack {
-            if let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+            if let loaded, loaded.key == url.path {
+                Image(nsImage: loaded.image).resizable().aspectRatio(contentMode: .fill)
             } else {
                 placeholder
             }
         }
-        .task(id: url) { image = await Thumbnails.image(for: url, scale: displayScale) }
+        .task(id: url) {
+            let image = await Thumbnails.image(for: url, scale: displayScale)
+            if !Task.isCancelled { loaded = image.map { (url.path, $0) } }
+        }
     }
 }

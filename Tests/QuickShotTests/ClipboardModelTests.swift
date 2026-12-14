@@ -1,6 +1,7 @@
 import AppKit
 import ClipboardCore
 import Foundation
+import ImageIO
 import QuickShotCore
 import TestSupport
 import Testing
@@ -15,6 +16,8 @@ final class ClipboardHarness {
     let store: ClipStore
     let model: ClipboardModel
     var captures: [CaptureItem] = []
+    /// The folder the model was told the app watches; imports land here.
+    var captureDirectory: URL { folder.url.appendingPathComponent("captures") }
     var denied = false
     let defaults: UserDefaults
     private let defaultsName = "quickshot-test-\(UUID().uuidString)"
@@ -29,7 +32,8 @@ final class ClipboardHarness {
         var isDenied: () -> Bool = { false }
         model = ClipboardModel(
             store: store, pasteboard: pasteboard,
-            captures: { readCaptures() }, defaults: defaults,
+            captures: { readCaptures() }, captureDirectory: { [folder] in folder.url.appendingPathComponent("captures") },
+            defaults: defaults,
             frontmostApp: { "com.example.editor" }, accessDenied: { isDenied() })
         readCaptures = { [unowned self] in captures }
         isDenied = { [unowned self] in denied }
@@ -60,6 +64,70 @@ final class ClipboardHarness {
 
 @MainActor
 @Suite struct ClipboardModelTests {
+    /// Writes a small image that carries a GPS place and a lens name.
+    static func writeLocatedImage(to url: URL, type: String) throws {
+        let context = try #require(CGContext(
+            data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+        let writer = try #require(CGImageDestinationCreateWithURL(url as CFURL, type as CFString, 1, nil))
+        let properties: [CFString: Any] = [
+            kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 37.33, kCGImagePropertyGPSLatitudeRef: "N",
+                                            kCGImagePropertyGPSLongitude: 122.03, kCGImagePropertyGPSLongitudeRef: "W"],
+            kCGImagePropertyExifDictionary: [kCGImagePropertyExifLensModel: "Test lens"]]
+        CGImageDestinationAddImage(writer, try #require(context.makeImage()), properties as CFDictionary)
+        try #require(CGImageDestinationFinalize(writer))
+    }
+
+    static func properties(of url: URL) throws -> [CFString: Any] {
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        return try #require(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+    }
+
+    static func pixels(of url: URL) throws -> Data {
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        return try #require(CGImageSourceCreateImageAtIndex(source, 0, nil)?.dataProvider?.data) as Data
+    }
+
+    @Test func importsGoToTheFolderTheAppWatchesWithoutTheGPSLocation() throws {
+        let harness = try ClipboardHarness()
+        let phone = try TempFolder()
+        for (name, type) in [("IMG_0001.jpg", "public.jpeg"), ("IMG_0002.heic", "public.heic"), ("IMG_0003.tiff", "public.tiff")] {
+            let original = phone.url.appendingPathComponent(name)
+            try Self.writeLocatedImage(to: original, type: type)
+            let before = try Data(contentsOf: original)
+
+            harness.model.importImages([original])
+
+            let copy = harness.captureDirectory.appendingPathComponent(name)
+            #expect(harness.model.receipt == "Imported 1 image." && harness.model.problem == nil, "\(name)")
+            #expect(try Self.properties(of: copy)[kCGImagePropertyGPSDictionary] == nil, "\(name): the copy has no GPS place")
+            let exif = try #require(try Self.properties(of: copy)[kCGImagePropertyExifDictionary] as? [CFString: Any])
+            #expect(exif[kCGImagePropertyExifLensModel] as? String == "Test lens", "\(name): other tags stay")
+            #expect(try Self.pixels(of: copy) == Self.pixels(of: original), "\(name): pixels are unchanged")
+            #expect(try Data(contentsOf: original) == before, "\(name): the original is untouched")
+            #expect(try Self.properties(of: original)[kCGImagePropertyGPSDictionary] != nil)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: harness.captureDirectory.path).count == 3)
+    }
+
+    @Test func anImageWhoseLocationCannotBeRemovedIsImportedAndNamed() throws {
+        let harness = try ClipboardHarness()
+        let phone = try TempFolder()
+        // ImageIO cannot rewrite a GIF's tags without re-encoding it.
+        let original = phone.url.appendingPathComponent("Located.gif")
+        try Self.writeLocatedImage(to: original, type: "com.compuserve.gif")
+        try #require(try Self.properties(of: original)[kCGImagePropertyGPSDictionary] != nil)
+
+        harness.model.importImages([original])
+
+        let copy = harness.captureDirectory.appendingPathComponent("Located.gif")
+        #expect(try Data(contentsOf: copy) == Data(contentsOf: original), "imported as it is")
+        #expect(harness.model.receipt == nil)
+        #expect(harness.model.problem == "Imported 1 image. Located.gif still carries the GPS location where it was taken: it could not be removed.")
+    }
+
     @Test func aNewCopyAppearsAndTheSelectionStaysOnTheSameItem() throws {
         let harness = try ClipboardHarness()
         harness.model.start()
@@ -377,6 +445,28 @@ final class ClipboardHarness {
         frameView.cacheDisplay(in: frameView.bounds, to: rep)
         try RenderTests.save(rep, as: name)
         return rep
+    }
+
+    @Test func galleryShowsImportedImagesAndCopiesTheSelectedPixels() async throws {
+        let harness = try Self.populated()
+        let phone = try harness.addCapture(named: "Phone mockup.png")
+        try writeRealPNG(to: phone.url, width: 210, height: 460, hue: 0.2)
+        let imported = harness.captureDirectory
+        harness.model.importImages([phone.url, phone.url])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: imported.path).count == 2)
+        #expect(try Data(contentsOf: imported.appendingPathComponent(phone.id)) == Data(contentsOf: phone.url))
+        harness.model.section = .captures
+        for entry in harness.model.entries {
+            harness.model.selection = entry.id
+            harness.model.copy(try #require(harness.model.selectedEntry))
+            guard case .capture(let item) = entry else { continue }
+            #expect(try harness.pasteboard.data(forType: .png) == Data(contentsOf: item.url))
+            #expect(harness.pasteboard.string(forType: .fileURL) == item.url.absoluteString)
+        }
+        for (size, name) in [(LibraryLayout.defaultSize, "gallery"), (LibraryLayout.minimumSize, "gallery-small")] {
+            let rep = try await Self.render(harness.model, size: size, name: name)
+            #expect(RenderTests.distinctColours(rep) > 8)
+        }
     }
 
     @Test func historyWithALongTextSelectedAtTheDefaultSize() async throws {

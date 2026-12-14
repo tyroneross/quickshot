@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 public enum ClipExportError: Error, Equatable, LocalizedError {
     case missingFile(String)
@@ -57,6 +58,59 @@ public enum ClipExporter {
         return try claimingUniqueName(source.deletingPathExtension().lastPathComponent, source.pathExtension, in: folder) { destination in
             try FileManager.default.copyItem(at: source, to: destination)
         }
+    }
+
+    /// Copies one image into a folder like `copy`, but without the GPS place
+    /// it was taken: the copy is what gets dragged and pasted on. An image with
+    /// no GPS data is copied byte for byte. Pixels are never re-encoded, and
+    /// `source` is never changed. `keptLocation` is true when the image has
+    /// GPS data that could not be removed; it is then copied as it is.
+    public static func copyImageWithoutLocation(_ source: URL, to folder: URL) throws -> (url: URL, keptLocation: Bool) {
+        guard hasLocation(source) else { return (try copy(source, to: folder), false) }
+        // Written outside `folder` first: the destination call replaces files.
+        // In a folder of its own: a refused write leaves ImageIO's hidden work file.
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent("QuickShot-import-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let stripped = work.appendingPathComponent(source.lastPathComponent)
+        guard writeWithoutLocation(source, to: stripped), !hasLocation(stripped) else {
+            return (try copy(source, to: folder), true)
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = try claimingUniqueName(source.deletingPathExtension().lastPathComponent, source.pathExtension, in: folder) { destination in
+            try FileManager.default.copyItem(at: stripped, to: destination)
+        }
+        return (url, false)
+    }
+
+    /// Whether the image carries a GPS dictionary (EXIF, or the matching XMP tags).
+    public static func hasLocation(_ image: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return false }
+        return properties[kCGImagePropertyGPSDictionary] != nil
+    }
+
+    /// A lossless copy with the GPS tags left out and the other tags kept.
+    /// ImageIO does not do this for every file type (measured on macOS 27:
+    /// JPEG, HEIC and TIFF lose their GPS tags; PNG keeps them and GIF is
+    /// refused), so the caller checks the result with `hasLocation`.
+    private static func writeWithoutLocation(_ image: URL, to output: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(image as CFURL, nil),
+              let type = CGImageSourceGetType(source),
+              let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil),
+              let kept = CGImageMetadataCreateMutableCopy(metadata),
+              let writer = CGImageDestinationCreateWithURL(output as CFURL, type, CGImageSourceGetCount(source), nil) else { return false }
+        CGImageMetadataEnumerateTagsUsingBlock(metadata, nil, [kCGImageMetadataEnumerateRecursively: true] as CFDictionary) { path, tag in
+            if (CGImageMetadataTagCopyName(tag) as String?)?.hasPrefix("GPS") == true {
+                CGImageMetadataRemoveTagWithPath(kept, nil, path)
+            }
+            return true
+        }
+        // The flag alone drops every other tag from a JPEG and leaves the GPS
+        // tags in a HEIC or TIFF; the filtered tags alone are enough for
+        // those, and the flag covers a tag this filter does not know.
+        let options = [kCGImageDestinationMetadata: kept, kCGImageMetadataShouldExcludeGPS: true] as CFDictionary
+        return CGImageDestinationCopyImageSource(writer, source, options, nil)
     }
 
     /// Writes to a free name. Neither write used here replaces an existing

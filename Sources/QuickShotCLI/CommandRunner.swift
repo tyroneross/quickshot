@@ -1,3 +1,5 @@
+import AppKit
+import ClipboardCore
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -27,6 +29,9 @@ struct CommandRunner {
     var windows: @MainActor () throws -> [CaptureWindow] = systemWindows
     var capture: @MainActor (ScreenshotTarget) async -> CaptureResult? = { await CaptureRunner().runScreenshot($0) }
 
+    var library = CaptureLibrary()
+    var pasteboard: @MainActor () -> NSPasteboard = { .general }
+
     func run(_ arguments: [String]) async -> Reply {
         do {
             let command = try Command.parse(arguments)
@@ -39,10 +44,32 @@ struct CommandRunner {
                            "accessibilityRequired": false, "daemonRequired": false,
                            "executable": URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path,
                            "permissionHelp": Self.permissionHelp]
+            case .library:
+                let stamp = ISO8601DateFormatter()
+                let items: [CaptureItem]
+                do { items = try library.items() }
+                catch let error as CocoaError where error.code == .fileReadNoSuchFile { items = [] }
+                payload = ["directory": library.directory.path, "items": items.map {
+                    ["path": $0.url.path, "kind": $0.kind.rawValue, "byteCount": $0.byteCount,
+                     "createdAt": stamp.string(from: $0.created)] as [String: Any]
+                }]
+            case .copy(let url):
+                // Only captures in QuickShot's own folder: an agent cannot use
+                // this to put an arbitrary file from the disk on the clipboard.
+                let folder = library.directory.resolvingSymlinksInPath().standardizedFileURL
+                let file = url.resolvingSymlinksInPath().standardizedFileURL
+                guard file.deletingLastPathComponent() == folder,
+                      let format = CaptureFormat.detect(file) else {
+                    throw Failure(code: "not_a_capture", message: "Copy accepts only a capture listed by quickshot-cli library.", exit: 5)
+                }
+                guard ClipboardWriter.write(captureFile: file, isImage: format.kind == .image, to: pasteboard()) else {
+                    throw Failure(code: "copy_failed", message: "Could not read the capture, so the clipboard was left as it was.", exit: 5)
+                }
+                payload = ["path": file.path, "kind": format.kind.rawValue, "copied": true]
             case .windows(let pid):
                 try requirePermission()
                 payload = ["windows": try windows().filter { pid == nil || $0.pid == pid }.map(\.json)]
-            case let .capture(target, pid, output):
+            case let .capture(target, pid, output, format, fidelity):
                 try requirePermission()
                 guard !FileManager.default.fileExists(atPath: output.path) else {
                     throw Failure(code: "output_exists", message: "Choose a new output path; existing files are never overwritten.", exit: 5)
@@ -76,10 +103,19 @@ struct CommandRunner {
                       image.width > 0, image.height > 0 else {
                     throw Failure(code: "invalid_image", message: "The capture did not produce one complete PNG image.", exit: 5)
                 }
+                // The CLI writes what was asked for or nothing: a failed step is an error.
+                let prepared = format.prepare(file, fidelity: fidelity)
+                let encoded = prepared.url
+                defer { try? FileManager.default.removeItem(at: encoded) }
+                if let failure = prepared.shrinkFailure ?? prepared.encodeFailure { throw failure }
+                guard let final = CGImageSourceCreateWithURL(encoded as CFURL, nil),
+                      let dimensions = CGImageSourceCopyPropertiesAtIndex(final, 0, nil) as? [CFString: Any],
+                      let width = dimensions[kCGImagePropertyPixelWidth] as? Int,
+                      let height = dimensions[kCGImagePropertyPixelHeight] as? Int else { throw CocoaError(.fileReadCorruptFile) }
                 // copyItem refuses an existing destination, including one created after preflight.
-                try FileManager.default.copyItem(at: file, to: output)
-                var receipt: [String: Any] = ["path": output.path, "pixelWidth": image.width,
-                    "pixelHeight": image.height, "capturedAt": ISO8601DateFormatter().string(from: Date()),
+                try FileManager.default.copyItem(at: encoded, to: output)
+                var receipt: [String: Any] = ["path": output.path, "format": format.rawValue, "fidelity": fidelity.rawValue, "pixelWidth": width,
+                    "pixelHeight": height, "capturedAt": ISO8601DateFormatter().string(from: Date()),
                     "visualVerification": "not_performed"]
                 if let selected { receipt["window"] = selected.json }
                 if case let .region(x, y, width, height) = target {

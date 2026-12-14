@@ -81,6 +81,10 @@ struct MenuContent: View {
         Button("Open Captures Folder") { CaptureActions.openFolder(model.library.directory) }
         if let clipboard = delegate.clipboard {
             Divider()
+            Button("Capture Library") {
+                clipboard.section = .captures
+                delegate.showClipboard()
+            }
             Button("Show Clipboard") { delegate.showClipboard() }
                 .keyboardShortcut(Shortcut.clipboard.keyboardShortcut)
             Button(clipboard.isPaused ? "Resume Clipboard History" : "Pause Clipboard History") { clipboard.togglePause() }
@@ -120,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showLibrary()
         }
         model.start()
+        ClipboardNow.shared.start()
         startClipboard()
         registerHotKeys()
         showLibrary()
@@ -128,7 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func startClipboard() {
         do {
             let store = try ClipStore(directory: ClipStore.defaultDirectory)
-            let clipboard = ClipboardModel(store: store, captures: { [model] in model.items })
+            let clipboard = ClipboardModel(store: store, captures: { [model] in model.items }, captureDirectory: { [model] in model.library.directory })
             clipboard.start()
             self.clipboard = clipboard
         } catch {
@@ -422,6 +427,9 @@ struct SettingsView: View {
         @Bindable var model = model
         Form {
             Section("Screenshots") {
+                Picker("File format", selection: $model.screenshotFormat) {
+                    ForEach(ScreenshotFormat.allCases, id: \.self) { Text($0.rawValue.uppercased()).tag($0) }
+                }
                 Picker("Fidelity", selection: $model.fidelity) {
                     ForEach(ScreenshotFidelity.allCases, id: \.self) { Text($0.title).tag($0) }
                 }

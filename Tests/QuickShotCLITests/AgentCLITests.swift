@@ -10,14 +10,14 @@ import QuickShotCore
     let window = CaptureWindow(id: 42, pid: 123, app: "Test fixture", title: "Fixture", bounds: CGRect(x: 0, y: 0, width: 100, height: 80))
 
     @Test func parsesExplicitScopesAndRejectsAmbiguousOrInvalidRequests() throws {
-        #expect(try Command.parse(["capture", "--window", "42", "--pid", "123", "--output", "/tmp/a.png"]) == .capture(target: .window(42), pid: 123, output: URL(fileURLWithPath: "/tmp/a.png")))
-        #expect(try Command.parse(["capture", "--region", "-100,0,50,60", "--output", "/tmp/a.png"]) == .capture(target: .region(x: -100, y: 0, width: 50, height: 60), pid: nil, output: URL(fileURLWithPath: "/tmp/a.png")))
+        #expect(try Command.parse(["capture", "--window", "42", "--pid", "123", "--output", "/tmp/a.png"]) == .capture(target: .window(42), pid: 123, output: URL(fileURLWithPath: "/tmp/a.png"), format: .png))
+        #expect(try Command.parse(["capture", "--region", "-100,0,50,60", "--output", "/tmp/a.png"]) == .capture(target: .region(x: -100, y: 0, width: 50, height: 60), pid: nil, output: URL(fileURLWithPath: "/tmp/a.png"), format: .png))
         for args in [
             ["capture"], ["capture", "--window", "42", "--output", "/tmp/a.png"],
             ["capture", "--region", "0,0,0,20", "--output", "/tmp/a.png"],
             ["capture", "--region", "0,0,20,20", "--pid", "123", "--output", "/tmp/a.png"],
             ["capture", "--region", "0,0,20,20", "--output", "relative.png"],
-            ["capture", "--region", "0,0,20,20", "--output", "/tmp/a.jpg"],
+            ["capture", "--region", "0,0,20,20", "--output", "/tmp/a.exe"],
             ["capture", "--region", "0,0,20,20", "--output", "/tmp/a.png", "--region", "1,2,3,4"],
             ["capture", "--region", "\(Int.max),0,20,20", "--output", "/tmp/a.png"],
             ["windows", "--pid", "-1"], ["status", "--pid", "123"], ["unknown"]
@@ -62,6 +62,37 @@ import QuickShotCore
         #expect(await runner.run(arguments(folder)).exit == 5)
         #expect(try Data(contentsOf: output) == before)
         #expect(JSONSerialization.isValidJSONObject(result.body))
+    }
+
+    @Test func retinaJPEGAndTIFFUseRequestedFormatAndReportFinalDimensions() async throws {
+        for (ext, type) in [("jpg", "public.jpeg"), ("tif", "public.tiff")] {
+            let folder = try TempFolder()
+            let scratch = try TempFolder()
+            let image = scratch.url.appendingPathComponent("capture.png")
+            try makePNG(image)
+            let output = folder.url.appendingPathComponent("capture." + ext)
+            let runner = CommandRunner(screenAccess: { true }, windows: { [] }, capture: { _ in .captured([image]) })
+            let result = await runner.run(["capture", "--region", "0,0,12,8", "--output", output.path, "--fidelity", "lower"])
+            let receipt = try #require(result.body["result"] as? [String: Any])
+            #expect(receipt["pixelWidth"] as? Int == 6)
+            #expect(receipt["pixelHeight"] as? Int == 4)
+            let source = try #require(CGImageSourceCreateWithURL(output as CFURL, nil))
+            #expect(CGImageSourceGetType(source) as String? == type)
+            #expect(!FileManager.default.fileExists(atPath: scratch.url.path))
+        }
+    }
+
+    @Test func libraryListsOnlyCapturesWithoutScreenAccess() async throws {
+        let folder = try TempFolder()
+        try makePNG(folder.url.appendingPathComponent("one.png"))
+        _ = try folder.write([], named: "notes.txt")
+        var runner = CommandRunner(screenAccess: { false })
+        runner.library = CaptureLibrary(directory: folder.url)
+        let result = await runner.run(["library"])
+        let receipt = try #require(result.body["result"] as? [String: Any])
+        let items = try #require(receipt["items"] as? [[String: Any]])
+        #expect(items.count == 1)
+        #expect(items.first?["kind"] as? String == "image")
     }
 
     @Test func invalidImageAndWindowChangesNeverPublish() async throws {
@@ -119,7 +150,7 @@ import QuickShotCore
         context.fill(CGRect(x: 0, y: 0, width: 12, height: 8))
         let image = try #require(context.makeImage())
         let writer = try #require(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
-        CGImageDestinationAddImage(writer, image, nil)
+        CGImageDestinationAddImage(writer, image, [kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144] as CFDictionary)
         try #require(CGImageDestinationFinalize(writer))
     }
 }

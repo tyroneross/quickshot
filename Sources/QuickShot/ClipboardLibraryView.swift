@@ -35,14 +35,21 @@ struct ClipboardLibraryView: View {
         HSplitView {
             sidebar
                 .frame(minWidth: LibraryLayout.sidebar.min, idealWidth: LibraryLayout.sidebar.ideal, maxWidth: LibraryLayout.sidebar.max)
-            VStack(spacing: 0) {
-                SearchField(text: $model.searchText)
-                notices
-                entryList
+            if model.section == .captures {
+                GeometryReader { area in
+                    CaptureGallery(newCollection: nameCollection)
+                        .frame(width: area.size.width, height: area.size.height)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    SearchField(text: $model.searchText)
+                    notices
+                    entryList
+                }
+                .frame(minWidth: LibraryLayout.list.min, idealWidth: LibraryLayout.list.ideal, maxWidth: LibraryLayout.list.max)
+                LibraryDetail(newCollection: nameCollection)
+                    .frame(minWidth: LibraryLayout.detailMinWidth, maxWidth: .infinity)
             }
-            .frame(minWidth: LibraryLayout.list.min, idealWidth: LibraryLayout.list.ideal, maxWidth: LibraryLayout.list.max)
-            LibraryDetail(newCollection: nameCollection)
-                .frame(minWidth: LibraryLayout.detailMinWidth, maxWidth: .infinity)
         }
         .frame(minWidth: LibraryLayout.minimumSize.width, minHeight: LibraryLayout.minimumSize.height)
         .onChange(of: model.status) { _, new in
@@ -108,6 +115,15 @@ struct ClipboardLibraryView: View {
         // material; a faint tone sets the sidebar apart from the list.
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                Divider()
+                ClipboardLine(items: model.captureItems) { capture in
+                    model.section = .captures
+                    model.selection = LibraryEntry.capture(capture).id
+                }
+            }
+        }
         .background(Color.primary.opacity(Palette.tintOpacity / 2))
     }
 
@@ -207,9 +223,12 @@ struct EntryRow: View {
             // The title gets the full width; kind and time sit on a second
             // line so they never squeeze it.
             VStack(alignment: .leading, spacing: 1) {
-                Text(entry.title)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(spacing: 6) {
+                    Text(entry.title)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if entry.isOnClipboard { OnClipboardChip().layoutPriority(1) }
+                }
                 Text("\(entry.kindWord) · \(entry.date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))")
                     .font(.subheadline)
                     .foregroundStyle(Color.supportingText)
@@ -507,8 +526,9 @@ enum AppNames {
 enum ClipboardWindow {
     static func make(model: ClipboardModel) -> NSWindow {
         let hosting = NSHostingController(rootView: ClipboardLibraryView().environment(model))
+        hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)
-        window.title = "Clipboard"
+        window.title = "QuickShot Library"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.isReleasedWhenClosed = false
         window.contentMinSize = LibraryLayout.minimumSize

@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import UniformTypeIdentifiers
 
 /// Turns what is on a pasteboard into one item of history, or says why not.
 ///
@@ -122,6 +123,25 @@ private extension ClipCandidate {
 
 /// Puts a stored item back on a pasteboard, marked as QuickShot's own write.
 public enum ClipboardWriter {
+    /// Puts a capture file on a pasteboard: its file link, plus the picture's
+    /// own bytes under its own type for images, so it pastes into chat boxes
+    /// and editors alike. Nothing is re-encoded. Returns false, leaving the
+    /// pasteboard untouched, when the file cannot be read.
+    @discardableResult
+    public static func write(captureFile url: URL, isImage: Bool, to pasteboard: NSPasteboard) -> Bool {
+        guard FileManager.default.isReadableFile(atPath: url.path) else { return false }
+        let entry = NSPasteboardItem()
+        if isImage {
+            guard let data = try? Data(contentsOf: url) else { return false }
+            let type = UTType(filenameExtension: url.pathExtension.lowercased())?.identifier ?? "public.image"
+            entry.setData(data, forType: NSPasteboard.PasteboardType(type))
+        }
+        entry.setString(url.absoluteString, forType: .fileURL)
+        entry.setData(Data(), forType: ClipboardReader.ownWriteType)
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([entry])
+    }
+
     /// Writes plain text marked as QuickShot's own, so it is not recorded as a
     /// new copy. Used when the person copies a few selected words.
     @discardableResult

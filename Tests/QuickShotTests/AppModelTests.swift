@@ -437,6 +437,38 @@ import Testing
         #expect(high.model.items.count == 1)
     }
 
+    /// The 1x copy and the re-encode run off the capture task. A cancel in
+    /// that moment used to be lost, and the screenshot was saved anyway.
+    @Test func cancellingWhileAScreenshotIsBeingPreparedSavesNothing() async throws {
+        let harness = try Harness(tool: Tool.writesPNG)
+        harness.model.start()
+        let entered = Counter()
+        let release = DispatchSemaphore(value: 0)
+        harness.model.shrinkImage = { source in
+            entered.add()
+            release.wait()
+            let small = source.deletingPathExtension().appendingPathExtension("1x").appendingPathExtension("png")
+            try FileManager.default.copyItem(at: source, to: small)
+            return small
+        }
+        harness.model.capture(.area)
+        try await harness.waitUntil { entered.count == 1 }
+        #expect(harness.model.activeCapture == .area, "still cancellable while preparing")
+
+        harness.model.cancelCapture()
+        release.signal()
+        try await harness.waitUntilIdle()
+
+        #expect(harness.model.items.isEmpty)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: harness.captures.url.path).isEmpty)
+        #expect(harness.copied.isEmpty, "nothing goes to the clipboard")
+        #expect(harness.flashes == 0)
+        #expect(harness.model.notice == .nothingSaved)
+        let left = (FileManager.default.enumerator(at: harness.scratch.url, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .filter { $0.pathExtension == "png" }
+        #expect(left.isEmpty, "the prepared file is deleted from scratch")
+    }
+
     @Test func fidelityAndClipboardChoicesAreRemembered() throws {
         let suite = "QuickShotTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))

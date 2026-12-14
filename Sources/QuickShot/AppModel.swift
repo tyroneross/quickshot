@@ -59,6 +59,10 @@ final class AppModel {
     var countsDown: Bool {
         didSet { defaults.set(countsDown, forKey: Self.countdownKey) }
     }
+    /// The file type screenshots are saved as. PNG by default.
+    var screenshotFormat: ScreenshotFormat {
+        didSet { defaults.set(screenshotFormat.rawValue, forKey: Self.formatKey) }
+    }
     /// How much detail a screenshot keeps. Lower by default.
     var fidelity: ScreenshotFidelity {
         didSet { defaults.set(fidelity.rawValue, forKey: Self.fidelityKey) }
@@ -72,6 +76,7 @@ final class AppModel {
     static let presetKey = "recordingPreset"
     static let targetKey = "recordingTarget"
     static let countdownKey = "recordingCountsDown"
+    static let formatKey = "screenshotFormat"
     static let fidelityKey = "screenshotFidelity"
     static let copyKey = "copiesToClipboard"
     static let countdownSeconds = 3
@@ -151,6 +156,7 @@ final class AppModel {
         self.recordingPreset = defaults.string(forKey: Self.presetKey).flatMap(RecordingPreset.init) ?? .quick
         self.recordingTarget = defaults.string(forKey: Self.targetKey).flatMap(RecordingTarget.init) ?? .screen
         self.countsDown = defaults.object(forKey: Self.countdownKey) as? Bool ?? true
+        self.screenshotFormat = defaults.string(forKey: Self.formatKey).flatMap(ScreenshotFormat.init(rawValue:)) ?? .png
         self.fidelity = defaults.string(forKey: Self.fidelityKey).flatMap(ScreenshotFidelity.init) ?? .lower
         self.copiesToClipboard = defaults.object(forKey: Self.copyKey) as? Bool ?? true
     }
@@ -232,6 +238,8 @@ final class AppModel {
         libraryWasVisible = isLibraryVisible()
         hideLibrary()
         if mode == .area { selectionTracker.start() }
+        let format = screenshotFormat
+        let fidelity = fidelity
         let preset = recordingPreset
         let target = recordingTarget
         let countsDown = countsDown
@@ -258,8 +266,8 @@ final class AppModel {
                 isSavingRecording = true
                 final = await shrunk(result)
                 isSavingRecording = false
-            } else if mode != .recording, fidelity == .lower, case .captured? = result {
-                final = await shrunkImages(result)
+            } else if mode != .recording, case .captured? = result {
+                final = await preparedImages(result, fidelity: fidelity, format: format)
             }
             activeCapture = nil
             handle(final, mode: mode)
@@ -420,22 +428,36 @@ final class AppModel {
         return result
     }
 
-    /// Replaces each Retina screenshot with its 1x version. A picture that
-    /// cannot be shrunk is kept as taken.
-    private func shrunkImages(_ result: CaptureResult?) async -> CaptureResult? {
+    /// Shrinks each Retina screenshot to 1x at Lower fidelity, then saves it
+    /// in the chosen file type. A picture that cannot be shrunk is kept as
+    /// taken; one that cannot be re-encoded stays PNG, with a notice. A cancel
+    /// while this runs deletes what was prepared and ends as cancelled.
+    private func preparedImages(_ result: CaptureResult?, fidelity: ScreenshotFidelity, format: ScreenshotFormat) async -> CaptureResult? {
         guard case .captured(let files)? = result else { return result }
         let shrink = shrinkImage
         // Decoding and re-encoding a Retina screenshot takes a noticeable
         // moment; the window and the flash must not wait for it.
-        return await Task.detached(priority: .userInitiated) {
+        let work = Task.detached(priority: .userInitiated) {
             var kept: [URL] = []
+            var fallback = false
             for file in files {
-                guard CaptureFormat.detect(file)?.kind == .image, let small = try? shrink(file) else { kept.append(file); continue }
-                if small != file { try? FileManager.default.removeItem(at: file) }
-                kept.append(small)
+                // After a cancel the rest is left as taken; it is deleted below.
+                guard !Task.isCancelled, CaptureFormat.detect(file)?.fileExtension == "png" else { kept.append(file); continue }
+                let prepared = format.prepare(file, fidelity: fidelity, shrink: shrink)
+                if prepared.encodeFailure != nil { fallback = true }
+                kept.append(prepared.url)
             }
-            return CaptureResult.captured(kept)
-        }.value
+            return (kept, fallback)
+        }
+        // A detached task does not inherit the capture task's cancel.
+        let (prepared, fallback) = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+        if Task.isCancelled {
+            for file in prepared { try? FileManager.default.removeItem(at: file) }
+            for folder in Set(prepared.map { $0.deletingLastPathComponent() }) { rmdir(folder.path) }
+            return .cancelled
+        }
+        if fallback { notice = .problem("Could not encode every screenshot as \(format.rawValue.uppercased()). Kept the affected images as PNG.") }
+        return .captured(prepared)
     }
 
     /// Replaces each movie in a Quick recording with its 1080p version. If a

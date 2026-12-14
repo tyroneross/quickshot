@@ -257,9 +257,30 @@ import Testing
         print("window empty: \(Int(size.width))x\(Int(size.height))")
 
         #expect(size.width == Layout.windowWidth)
-        #expect(size.height == Layout.captureBarHeight + Layout.footerHeight,
+        #expect(size.height == Layout.captureBarHeight + Layout.clipboardLineHeight + Layout.footerHeight,
                 "with no captures the window is the buttons and the folder line")
         #expect((window.toolbar?.items.count ?? 0) == 0, "item actions must not show when there is nothing to act on")
+    }
+
+    /// The capture on the clipboard is named at the bottom and chipped on
+    /// its card, in light and dark.
+    @Test func theCaptureOnTheClipboardIsNamedAndMarked() async throws {
+        let harness = try Harness(tool: Tool.writesPNG)
+        try Self.addCaptures(3, to: harness)
+        harness.model.start()
+        let before = ClipboardNow.shared.content
+        defer { ClipboardNow.shared.content = before }
+        let onClipboard = try #require(harness.model.items.dropFirst().first)
+        ClipboardNow.shared.content = .capture(onClipboard.url)
+
+        let light = try await Self.render(harness.model, size: CGSize(width: Layout.windowWidth, height: 420), name: "7-on-clipboard-light")
+        _ = try await Self.render(harness.model, size: CGSize(width: Layout.windowWidth, height: 420), dark: true, name: "7-on-clipboard-dark")
+        #expect(onClipboard.isOnClipboard)
+        #expect(!harness.model.items[0].isOnClipboard)
+        #expect(Self.distinctColours(light) > 12)
+
+        ClipboardNow.shared.content = .other(.text)
+        _ = try await Self.render(harness.model, size: CGSize(width: Layout.windowWidth, height: 420), name: "7-on-clipboard-other-app")
     }
 
     @Test func theWindowGrowsWithCapturesUpToTheScrollLimit() async throws {
@@ -280,7 +301,7 @@ import Testing
         #expect(oneRow.width == Layout.windowWidth)
         #expect(oneRow.height < Layout.captureBarHeight + Layout.footerHeight + 190, "one row of captures should not need two rows of space")
         #expect(capped.height > oneRow.height)
-        #expect(capped.height == Layout.captureBarHeight + Layout.gridMaxIdealHeight + Layout.footerHeight, "twelve captures should stop at the scroll limit")
+        #expect(capped.height == Layout.captureBarHeight + Layout.gridMaxIdealHeight + Layout.clipboardLineHeight + Layout.footerHeight, "twelve captures should stop at the scroll limit")
         #expect(Self.distinctColours(image) > 12)
 
         // With a selection, all four item actions fit in the narrow title bar.
