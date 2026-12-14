@@ -16,6 +16,9 @@ public final class ClipboardMonitor {
     public static let interval: TimeInterval = 0.5
 
     public private(set) var state: State = .running
+    /// The last copy recorded and the change count it was read at. While the
+    /// count still matches, that item is what a paste would put down.
+    public private(set) var lastRecorded: (changeCount: Int, item: ClipItem)?
     private let pasteboard: NSPasteboard
     private let store: ClipStore
     private let frontmostApp: () -> String?
@@ -142,7 +145,10 @@ public final class ClipboardMonitor {
         // check sees the new copy and judges it on its own.
         guard pasteboard.changeCount == count else { return }
         guard case .item(let candidate) = outcome else { return }
-        if (try? store.record(candidate)) != nil { onChange() }
+        if let recorded = try? store.record(candidate) {
+            lastRecorded = (count, recorded)
+            onChange()
+        }
     }
 
     private func setState(_ new: State) {

@@ -67,8 +67,7 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
     public var title: String {
         switch kind {
         case .text:
-            let line = text.split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            return line.map { $0.trimmingCharacters(in: .whitespaces) } ?? "Blank text"
+            return Self.firstLine(of: text)
         case .image:
             return "Image \(pixelWidth) × \(pixelHeight)"
         case .files:
@@ -79,6 +78,14 @@ public struct ClipItem: Identifiable, Hashable, Sendable {
             default: return "\(names[0]) and \(names.count - 1) more"
             }
         }
+    }
+}
+
+extension ClipItem {
+    /// The first line with something on it, trimmed; "Blank text" if none.
+    public static func firstLine(of text: String) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return line.map { $0.trimmingCharacters(in: .whitespaces) } ?? "Blank text"
     }
 }
 

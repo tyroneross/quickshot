@@ -26,6 +26,8 @@ enum Layout {
     static let captureBarHeight: CGFloat = 100
     /// The "Saved in" line at the bottom.
     static let footerHeight: CGFloat = 28
+    /// The "On clipboard" line above it.
+    static let clipboardLineHeight: CGFloat = 26
     static let cardMinWidth: CGFloat = 140
     /// The grid grows with its content up to about two rows, then scrolls.
     static let gridMaxIdealHeight: CGFloat = 330
@@ -63,6 +65,7 @@ struct LibraryView: View {
         Layout.captureBarHeight
             + (showsBanner ? bannerHeight : 0)
             + (model.items.isEmpty ? 0 : min(gridHeight, Layout.gridMaxIdealHeight))
+            + Layout.clipboardLineHeight
             + Layout.footerHeight
     }
 
@@ -79,6 +82,7 @@ struct LibraryView: View {
             if !model.items.isEmpty {
                 CaptureGrid(contentHeight: $gridHeight)
             }
+            ClipboardLine(items: model.items) { model.selection = $0.id }
             FolderFooter(directory: model.library.directory)
         }
         .frame(minWidth: Layout.windowWidth, idealWidth: Layout.windowWidth, maxWidth: .infinity,
@@ -152,6 +156,85 @@ struct CaptureBar: View {
         }
         .padding(Layout.padding)
         .frame(height: Layout.captureBarHeight)
+    }
+}
+
+/// What a paste would put down right now, so there is no guessing which
+/// capture went to the clipboard. A capture shown here also carries the
+/// "On clipboard" chip on its card; clicking the line selects that card.
+struct ClipboardLine: View {
+    let items: [CaptureItem]
+    let select: (CaptureItem) -> Void
+    private var now: ClipboardContent { ClipboardNow.shared.content }
+
+    private var capture: CaptureItem? { items.first(where: \.isOnClipboard) }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let capture {
+                ThumbnailView(item: capture)
+                    .frame(width: 22, height: 16)
+                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: now.symbol)
+                    .frame(width: 22)
+                    .foregroundStyle(Color.supportingText)
+                    .accessibilityHidden(true)
+            }
+            Text("On clipboard:")
+                .foregroundStyle(Color.supportingText)
+            Text(capture?.cardTitle ?? now.line)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .font(.subheadline)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Layout.padding)
+        .frame(height: Layout.clipboardLineHeight)
+        .contentShape(Rectangle())
+        .onTapGesture { if let capture { select(capture) } }
+        .help(capture == nil ? now.line : "\(capture!.url.lastPathComponent). Click to select it")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("On clipboard: \(capture?.cardTitle ?? now.line)")
+        .accessibilityAddTraits(capture == nil ? [] : .isButton)
+        .accessibilityIdentifier("clipboard-now")
+    }
+}
+
+/// Marks the capture a paste would put down. Words and a symbol, not colour.
+struct OnClipboardChip: View {
+    var body: some View {
+        // Primary text on a thick material reads on any thumbnail; white on
+        // the accent colour would fall under 4.5:1 for small type.
+        HStack(spacing: 3) {
+            Image(systemName: "doc.on.clipboard.fill").foregroundStyle(Color.accentColor)
+            Text("On clipboard").foregroundStyle(.primary)
+        }
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(.thickMaterial, in: Capsule())
+        .overlay { Capsule().strokeBorder(Color.accentColor, lineWidth: 1) }
+        .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("on-clipboard")
+    }
+}
+
+extension CaptureItem {
+    /// With seconds: a capture and its marked copy are often a minute apart.
+    var timeLabel: String {
+        created.formatted(.dateTime.month(.abbreviated).day().hour().minute().second())
+    }
+
+    /// How the window names a capture: what it is and when, as on its card.
+    var cardTitle: String {
+        "\(isMarked ? "Marked screenshot" : kind == .image ? "Screenshot" : "Recording"), \(timeLabel)"
+    }
+
+    /// Whether a paste right now would put down this capture.
+    @MainActor var isOnClipboard: Bool {
+        ClipboardNow.shared.content.captureURL?.standardizedFileURL == url.standardizedFileURL
     }
 }
 
@@ -388,10 +471,7 @@ struct CaptureCard: View {
     let isSelected: Bool
 
     private var kindWord: String { item.kind == .image ? "Screenshot" : "Recording" }
-    /// With seconds: a capture and its marked copy are often a minute apart.
-    private var time: String {
-        item.created.formatted(.dateTime.month(.abbreviated).day().hour().minute().second())
-    }
+    private var time: String { item.timeLabel }
 
     var body: some View {
         Button {
@@ -401,6 +481,9 @@ struct CaptureCard: View {
                 ThumbnailView(item: item)
                     .aspectRatio(4 / 3, contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: Radius.thumbnail))
+                    .overlay(alignment: .bottomLeading) {
+                        if item.isOnClipboard { OnClipboardChip().padding(5) }
+                    }
                     .overlay(alignment: .topTrailing) {
                         if isSelected {
                             // Decorative: the card's selected trait says the same.
@@ -452,7 +535,7 @@ struct CaptureCard: View {
         .draggable(item.url)
         .contextMenu { ItemActions(item: item) }
         .help("\(kindWord): \(item.url.lastPathComponent)")
-        .accessibilityLabel("\(item.isMarked ? "Marked screenshot" : kindWord), \(time)")
+        .accessibilityLabel("\(item.isMarked ? "Marked screenshot" : kindWord), \(time)\(item.isOnClipboard ? ", on clipboard" : "")")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("capture-card")
     }

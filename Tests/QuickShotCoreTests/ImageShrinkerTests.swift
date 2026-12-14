@@ -28,6 +28,68 @@ import UniformTypeIdentifiers
                 properties[kCGImagePropertyDPIWidth] as? Double ?? 72)
     }
 
+    // The one shrink-then-encode path the app and the CLI share.
+
+    @Test func preparingAtLowerFidelityAsJPEGLeavesOnlyTheSmallJPEG() throws {
+        let folder = try TempFolder()
+        let source = folder.url.appendingPathComponent("capture.png")
+        try Self.makePNG(at: source, width: 800, height: 600, dpi: 144)
+
+        let prepared = ScreenshotFormat.jpeg.prepare(source, fidelity: .lower)
+
+        #expect(prepared.shrinkFailure == nil && prepared.encodeFailure == nil)
+        #expect(prepared.url.lastPathComponent == "capture.1x.jpeg")
+        let reader = try #require(CGImageSourceCreateWithURL(prepared.url as CFURL, nil))
+        #expect(CGImageSourceGetType(reader) as String? == UTType.jpeg.identifier)
+        let (width, height, _) = try Self.size(of: prepared.url)
+        #expect(width == 400 && height == 300)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path) == ["capture.1x.jpeg"],
+                "the scratch PNG and the 1x PNG are deleted by the helper")
+    }
+
+    @Test func preparingAtHighFidelityAsPNGReturnsTheScratchFileUntouched() throws {
+        let folder = try TempFolder()
+        let source = folder.url.appendingPathComponent("capture.png")
+        try Self.makePNG(at: source, width: 800, height: 600, dpi: 144)
+        let before = try Data(contentsOf: source)
+
+        let prepared = ScreenshotFormat.png.prepare(source, fidelity: .high, shrink: { _ in
+            Issue.record("high fidelity must not shrink"); throw ImageShrinker.Failure.notAnImage
+        })
+
+        #expect(prepared.url == source)
+        #expect(prepared.shrinkFailure == nil && prepared.encodeFailure == nil)
+        #expect(try Data(contentsOf: source) == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path) == ["capture.png"])
+    }
+
+    @Test func aFailedEncodeIsReportedAndThePNGIsKept() throws {
+        let folder = try TempFolder()
+        // A PNG signature with no image behind it: nothing can be re-encoded.
+        let source = try folder.write(Fixture.png, named: "capture.png")
+
+        let prepared = ScreenshotFormat.jpeg.prepare(source, fidelity: .high)
+
+        #expect(prepared.encodeFailure != nil)
+        #expect(prepared.url == source, "the caller still owns the PNG")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path) == ["capture.png"],
+                "no half-written JPEG or hidden work file is left behind")
+    }
+
+    @Test func aFailedShrinkIsReportedAndTheFullSizeImageIsStillEncoded() throws {
+        let folder = try TempFolder()
+        let source = folder.url.appendingPathComponent("capture.png")
+        try Self.makePNG(at: source, width: 800, height: 600, dpi: 144)
+
+        let prepared = ScreenshotFormat.tiff.prepare(source, fidelity: .lower, shrink: { _ in throw ImageShrinker.Failure.writeFailed })
+
+        #expect(prepared.shrinkFailure as? ImageShrinker.Failure == .writeFailed)
+        #expect(prepared.encodeFailure == nil)
+        let (width, height, _) = try Self.size(of: prepared.url)
+        #expect(width == 800 && height == 600)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path) == ["capture.tiff"])
+    }
+
     @Test func aRetinaScreenshotIsHalvedAndTheSourceStays() throws {
         let folder = try TempFolder()
         let source = folder.url.appendingPathComponent("capture.png")
@@ -39,6 +101,23 @@ import UniformTypeIdentifiers
         #expect(try Self.size(of: small) == (400, 300, 72))
         #expect(FileManager.default.fileExists(atPath: source.path))
         #expect(CaptureFormat.detect(small) == .png)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.url.path).sorted() == ["capture.1x.png", "capture.png"])
+    }
+
+    @Test func aRefusedShrinkLeavesNothingBehind() throws {
+        let folder = try TempFolder()
+        let source = folder.url.appendingPathComponent("capture.png")
+        try Self.makePNG(at: source, width: 800, height: 600, dpi: 144)
+        let files = FileManager.default
+        try files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.url.path)
+        defer { try? files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.url.path) }
+        let before = Set(try files.contentsOfDirectory(atPath: files.temporaryDirectory.path).filter { $0.hasPrefix("QuickShot-shrink-") })
+
+        #expect(throws: ImageShrinker.Failure.writeFailed) { try ImageShrinker.shrink(source) }
+
+        #expect(try files.contentsOfDirectory(atPath: folder.url.path) == ["capture.png"])
+        let after = Set(try files.contentsOfDirectory(atPath: files.temporaryDirectory.path).filter { $0.hasPrefix("QuickShot-shrink-") })
+        #expect(after.subtracting(before).isEmpty)
     }
 
     @Test func aPlainScreenshotIsReturnedAsIs() throws {

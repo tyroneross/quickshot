@@ -45,14 +45,23 @@ public enum ImageShrinker {
         guard let small = context.makeImage() else { throw Failure.writeFailed }
 
         let output = source.deletingPathExtension().appendingPathExtension("1x").appendingPathExtension("png")
-        guard let writer = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil) else {
+        // Written in a folder of its own, then moved into place: a refused
+        // write leaves ImageIO's hidden work file, and removing the whole
+        // folder clears it whatever ImageIO names it.
+        let files = FileManager.default
+        let work = files.temporaryDirectory.appendingPathComponent("QuickShot-shrink-\(UUID().uuidString)", isDirectory: true)
+        do { try files.createDirectory(at: work, withIntermediateDirectories: true) } catch { throw Failure.writeFailed }
+        defer { try? files.removeItem(at: work) }
+        let written = work.appendingPathComponent(output.lastPathComponent)
+        guard let writer = CGImageDestinationCreateWithURL(written as CFURL, UTType.png.identifier as CFString, 1, nil) else {
             throw Failure.writeFailed
         }
         CGImageDestinationAddImage(writer, small, [kCGImagePropertyDPIWidth: 72, kCGImagePropertyDPIHeight: 72] as CFDictionary)
-        guard CGImageDestinationFinalize(writer) else {
-            try? FileManager.default.removeItem(at: output)
-            throw Failure.writeFailed
-        }
+        guard CGImageDestinationFinalize(writer) else { throw Failure.writeFailed }
+        do {
+            if files.fileExists(atPath: output.path) { try files.removeItem(at: output) }
+            try files.moveItem(at: written, to: output)
+        } catch { throw Failure.writeFailed }
         return output
     }
 }

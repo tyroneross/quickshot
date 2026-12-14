@@ -9,8 +9,8 @@ let package = Package(
     targets: [
         .target(name: "QuickShotCore"),
         .target(name: "ClipboardCore"),
-        .executableTarget(name: "QuickShotCLI", dependencies: ["QuickShotCore"]),
-        .testTarget(name: "QuickShotCLITests", dependencies: ["QuickShotCLI", "QuickShotCore", "TestSupport"]),
+        .executableTarget(name: "QuickShotCLI", dependencies: ["QuickShotCore", "ClipboardCore"]),
+        .testTarget(name: "QuickShotCLITests", dependencies: ["QuickShotCLI", "QuickShotCore", "ClipboardCore", "TestSupport"]),
         .executableTarget(name: "QuickShot", dependencies: ["QuickShotCore", "ClipboardCore"]),
         .target(name: "TestSupport", path: "Tests/TestSupport"),
         .testTarget(name: "QuickShotCoreTests", dependencies: ["QuickShotCore", "TestSupport"]),

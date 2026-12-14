@@ -49,6 +49,23 @@ enum LibraryEntry: Identifiable, Hashable {
         }
     }
 
+    /// Whether a paste right now would put down this entry. A history item
+    /// matches when QuickShot put it back with the same words.
+    @MainActor var isOnClipboard: Bool {
+        switch self {
+        case .capture(let item): item.isOnClipboard
+        case .clip: ClipboardNow.shared.content == clipboardContent
+        }
+    }
+
+    /// What a paste of this entry puts down, for the "On clipboard" line.
+    var clipboardContent: ClipboardContent {
+        switch self {
+        case .clip(let item): .own(title: item.title, kind: kindWord)
+        case .capture(let item): .capture(item.url)
+        }
+    }
+
     var symbol: String {
         switch self {
         case .clip(let item):
@@ -111,16 +128,19 @@ final class ClipboardModel {
     @ObservationIgnored private(set) var monitor: ClipboardMonitor!
     @ObservationIgnored private let pasteboard: NSPasteboard
     @ObservationIgnored private let captures: () -> [CaptureItem]
+    @ObservationIgnored private let captureDirectory: () -> URL
     @ObservationIgnored private var copiedReset: Task<Void, Never>?
     @ObservationIgnored private let defaults: UserDefaults
     /// Where "history is paused" is remembered between launches.
     static let pausedKey = "clipboardHistoryPaused"
 
     /// - Parameter captures: QuickShot's captures, listed in place from their folder.
+    /// - Parameter captureDirectory: that folder, the one the app watches; imports go there.
     init(
         store: ClipStore,
         pasteboard: NSPasteboard = .general,
         captures: @escaping () -> [CaptureItem],
+        captureDirectory: @escaping () -> URL,
         defaults: UserDefaults = .standard,
         frontmostApp: @escaping () -> String? = ClipboardMonitor.systemFrontmostApp,
         accessDenied: (() -> Bool)? = nil
@@ -128,12 +148,17 @@ final class ClipboardModel {
         self.store = store
         self.pasteboard = pasteboard
         self.captures = captures
+        self.captureDirectory = captureDirectory
         self.defaults = defaults
         monitor = ClipboardMonitor(
             pasteboard: pasteboard, store: store, frontmostApp: frontmostApp, accessDenied: accessDenied
         ) { [weak self] in
             guard let self else { return }
             self.monitorState = self.monitor.state
+            if let recorded = self.monitor.lastRecorded {
+                ClipboardNow.shared.didRecord(LibraryEntry.clip(recorded.item).clipboardContent,
+                                              changeCount: recorded.changeCount, on: pasteboard)
+            }
             self.reload()
         }
         // A pause survives a relaunch: history must not resume on its own.
@@ -188,6 +213,9 @@ final class ClipboardModel {
             .map(LibraryEntry.capture)
     }
 
+    /// Every capture, unfiltered: the "On clipboard" line looks one up.
+    var captureItems: [CaptureItem] { captures() }
+
     var selectedEntry: LibraryEntry? {
         entries.first { $0.id == selection }
     }
@@ -231,6 +259,41 @@ final class ClipboardModel {
         defaults.set(monitor.isPaused, forKey: Self.pausedKey)
     }
 
+    /// Copies phone screenshots and photos into the captures folder, leaving
+    /// the originals as they are. A file that is not an image is skipped and
+    /// named; the others are still imported, and one notice says both. The
+    /// copy leaves out the GPS place a photo was taken; a photo whose place
+    /// could not be removed is imported as it is and named in the notice.
+    func importImages(_ urls: [URL]) {
+        problem = nil
+        receipt = nil
+        let directory = captureDirectory()
+        var imported = 0
+        var skipped: [String] = []
+        var located: [String] = []
+        for url in urls {
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            guard CaptureFormat.kind(forExtension: url.pathExtension) == .image,
+                  CaptureFormat.detect(url)?.kind == .image,
+                  let copy = try? ClipExporter.copyImageWithoutLocation(url, to: directory) else {
+                skipped.append(url.lastPathComponent)
+                continue
+            }
+            imported += 1
+            if copy.keptLocation { located.append(copy.url.lastPathComponent) }
+        }
+        var problems: [String] = []
+        if !skipped.isEmpty { problems.append("Skipped \(skipped.joined(separator: ", ")): not a readable PNG, JPEG, HEIC, TIFF or GIF image.") }
+        if !located.isEmpty { problems.append("\(located.joined(separator: ", ")) still \(located.count == 1 ? "carries" : "carry") the GPS location where \(located.count == 1 ? "it was" : "they were") taken: it could not be removed.") }
+        let done = "Imported \(imported) \(imported == 1 ? "image" : "images")."
+        if problems.isEmpty {
+            if imported > 0 { receipt = done }
+        } else {
+            problem = ([done] + problems).joined(separator: " ")
+        }
+    }
+
     // MARK: Actions on an entry
 
     /// Puts the entry on the clipboard. The copy is marked as QuickShot's own,
@@ -245,6 +308,7 @@ final class ClipboardModel {
             problem = "Could not copy \(entry.title). Its file may have been moved or deleted."
             return
         }
+        ClipboardNow.shared.didWrite(entry.clipboardContent, to: pasteboard)
         copiedEntry = entry.id
         copiedReset?.cancel()
         copiedReset = Task {
@@ -321,7 +385,8 @@ final class ClipboardModel {
     /// Copies a few selected words, marked as QuickShot's own write so they
     /// are not recorded as a new item.
     func copySelectedText(_ text: String) {
-        ClipboardWriter.write(text: text, to: pasteboard)
+        guard ClipboardWriter.write(text: text, to: pasteboard) else { return }
+        ClipboardNow.shared.didWrite(.own(title: ClipItem.firstLine(of: text), kind: "Text"), to: pasteboard)
     }
 
     /// Whether deleting the entry also takes it out of a collection, where the

@@ -14,6 +14,7 @@ A small macOS app for screenshots and screen recordings. Screenshots use the sys
 | Cancel | Press Escape in the crosshair, or **Cancel** during the count |
 | Know it worked | A screenshot flashes a border around what was captured; every capture shows a notification (or brings the window forward when notifications are off) and is on the clipboard unless you turn that off in Settings. With more than one display, Full Screen copies the last screen's file |
 | Copy a capture again | Select it, then Command C (or the copy symbol in the title bar) |
+| Know what will paste | The **On clipboard** line at the bottom of the window names what a paste puts down, and that capture's card carries an **On clipboard** chip (in the library window too). Click the line to select the card. Copies made in other apps are described by type only ("Text from another app"); QuickShot does not open them to describe them, unless clipboard history already recorded them |
 | Box the part that matters | Select a screenshot, then Command Return (or double-click it). Drag over content to draw a numbered box, as many as you need; click a box and press Delete to remove it; Command Z undoes. **Copy** (Command Return) saves a marked copy next to the original, puts it on the clipboard and selects it, ready to paste into a chat or bug report. Escape closes the editor and keeps your boxes for next time |
 | Add arrows or text | Right-click the screenshot, **Open in Preview**, and use Markup |
 | Trim a recording | Select it, then Command Return (opens QuickTime Player) |
@@ -30,6 +31,9 @@ The menu bar item offers the same capture actions when the window is closed.
 The shortcuts use Control Option on purpose: Snagit uses Control Shift S, R and V for its own captures and wins those keys whenever it is running.
 
 ## Agent control without a daemon
+
+Agent hosts that speak MCP can run `quickshot-cli mcp`: six tools for permission status, windows, window and region capture, the capture list, and putting a capture on the clipboard. See [agent capture](docs/agent-capture.md#mcp-server).
+
 
 The `quickshot-cli` CLI checks capture permission, lists onscreen windows, and takes
 an explicitly targeted window or region screenshot. It returns JSON and exits;
@@ -48,6 +52,14 @@ Screen Recording permission is still required. The CLI checks its own access;
 the running GUI's grant may not cover a terminal-launched command. Existing
 files are never overwritten. See [agent capture commands and verification](docs/agent-capture.md)
 and the [repo-local agent skill](.agents/skills/quickshot-capture/SKILL.md).
+
+## Capture Library
+
+Open **Capture Library** from the menu bar to browse thumbnails, search filenames, filter images or videos, and sort by creation date, modification date, name, or file size. Select a thumbnail to copy it, or double-click to open the full file.
+
+For phone screenshots and mockups, AirDrop an original to the Mac or save it to a shared folder such as iCloud Drive. Choose **Import…** in Capture Library and select the files. QuickShot copies PNG, JPEG, HEIC, TIFF, and GIF images into its local capture folder and preserves the originals. The imported copy of a JPEG, HEIC, or TIFF photo leaves out the GPS location where it was taken (the original keeps it); if the location cannot be removed, as with PNG and GIF, the image is still imported and the notice says so.
+
+Choose **Settings → Screenshots → File format** for PNG, JPEG, or TIFF. Use **High (every pixel)** when capturing small type for mockups. Agents can list captures with `quickshot-cli library` and select the output format and fidelity on each capture.
 
 ## Clipboard library
 
