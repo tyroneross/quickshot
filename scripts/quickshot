@@ -1,0 +1,4 @@
+#!/bin/sh
+# The login and SSH shells can have different PATHs.
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+exec node "$HOME/.local/share/quickshot/quickshot.cjs" "$@"

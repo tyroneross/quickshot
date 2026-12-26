@@ -32,6 +32,8 @@ The shortcuts use Control Option on purpose: Snagit uses Control Shift S, R and 
 
 ## Agent control without a daemon
 
+For the paired Macs, use [QuickShot with IBR](docs/ibr-capture.md) for headless web pages, app exports, simulator displays and verified macOS windows.
+
 Agent hosts that speak MCP can run `quickshot-cli mcp`: six tools for permission status, windows, window and region capture, the capture list, and putting a capture on the clipboard. See [agent capture](docs/agent-capture.md#mcp-server).
 
 
