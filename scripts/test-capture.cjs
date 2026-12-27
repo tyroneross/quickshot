@@ -87,3 +87,29 @@ for (const adapter of ['rune','webkit']) {
     })
   }
 }
+
+test('Easy Terminal requires an explicit, valid pane and owned socket', async t=>{
+  const dir = fixture(t)
+  await assert.rejects(capture(dir,'et','../pane','--socket',dir),/pane ID/)
+  await assert.rejects(capture(dir,'et','pane-1','--socket','state.sock'),/absolute/)
+  await assert.rejects(capture(dir,'et','pane-1','--socket',dir),/socket owned/)
+  assert.equal(fs.existsSync(join(dir,'result.png')),false)
+})
+
+const {QUICKSHOT_TEST_ET_SOCKET:socket,QUICKSHOT_TEST_ET_PANE:pane,QUICKSHOT_TEST_ET_EXPECT:marker} = process.env
+test('live Easy Terminal renders the selected pane and rejects stale text',
+  {skip:!(socket && pane && marker)}, async t=>{
+    const dir = fixture(t)
+    const args = ['et',pane,'--socket',socket,'--viewport','1440x900']
+    await assert.rejects(capture(dir,'et','missing-pane','--socket',socket),/live Easy Terminal pane/)
+    await assert.rejects(capture(dir,...args,'--expect',marker+'-absent'),/Expected terminal text/)
+    assert.equal(fs.existsSync(join(dir,'result.png')),false)
+    const shot = await capture(dir,...args,'--expect',marker)
+    assert.equal(shot.source,'easy-terminal-rune')
+    assert.equal(shot.pane,pane)
+    assert.equal(shot.mode,'view-only')
+    assert.equal(shot.scope,'pane')
+    const all = await capture(fixture(t),...args,'--expect',marker,'--workspace')
+    assert.deepEqual([all.width,all.height,all.scope],[2880,1800,'workspace'])
+    assert.ok(shot.width < all.width && shot.height < all.height)
+  })

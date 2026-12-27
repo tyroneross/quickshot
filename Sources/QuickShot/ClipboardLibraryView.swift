@@ -2,6 +2,7 @@ import AppKit
 import ClipboardCore
 import QuickShotCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Sizes for the clipboard library window.
 enum LibraryLayout {
@@ -338,6 +339,8 @@ struct LibraryDetail: View {
                         .clipShape(RoundedRectangle(cornerRadius: Radius.thumbnail))
                         .padding(Layout.padding)
                         .accessibilityLabel(item.title)
+                        .onDrag { DragPayload.image(at: url) }
+                        .help("Drag the image into another app")
                 } else {
                     Text("The image file is missing.").padding(Layout.padding)
                 }
@@ -360,6 +363,8 @@ struct LibraryDetail: View {
                 .aspectRatio(contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: Radius.thumbnail))
                 .padding(Layout.padding)
+                .onDrag { DragPayload.capture(item) }
+                .help("Drag the file into another app")
         }
     }
 
@@ -493,6 +498,31 @@ enum FolderPicker {
 /// thing: the text, the image file, or the first file of a file item.
 @MainActor
 enum DragPayload {
+    // A single drag item lets a terminal choose the original file URL while
+    // an image-only editor can request the actual pixels. Never use the thumbnail.
+    static func image(at url: URL) -> NSItemProvider {
+        let provider = NSItemProvider()
+        guard url.isFileURL, FileManager.default.isReadableFile(atPath: url.path),
+              let type = UTType(filenameExtension: url.pathExtension),
+              type.conforms(to: .image) else { return provider }
+        provider.suggestedName = url.lastPathComponent
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier, visibility: .all) { done in
+            done(url.dataRepresentation, nil)
+            return nil
+        }
+        provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { done in
+            do { done(try Data(contentsOf: url, options: .mappedIfSafe), nil) }
+            catch { done(nil, error) }
+            return nil
+        }
+        return provider
+    }
+
+    static func capture(_ item: CaptureItem) -> NSItemProvider {
+        if item.kind == .image { return image(at: item.url) }
+        return NSItemProvider(contentsOf: item.url) ?? NSItemProvider()
+    }
+
     static func provider(for entry: LibraryEntry, store: ClipStore) -> NSItemProvider {
         switch entry {
         case .clip(let item):
@@ -500,12 +530,13 @@ enum DragPayload {
             case .text:
                 return NSItemProvider(object: item.text as NSString)
             case .image:
-                return store.imageURL(for: item).flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider()
+                guard let url = store.imageURL(for: item) else { return NSItemProvider() }
+                return image(at: url)
             case .files:
                 return item.filePaths.first.flatMap { NSItemProvider(contentsOf: URL(fileURLWithPath: $0)) } ?? NSItemProvider()
             }
         case .capture(let item):
-            return NSItemProvider(contentsOf: item.url) ?? NSItemProvider()
+            return capture(item)
         }
     }
 }

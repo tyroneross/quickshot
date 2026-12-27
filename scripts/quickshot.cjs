@@ -17,6 +17,8 @@ const usage = `Save a new PNG in ~/Pictures/QuickShot or specify --output FILE.p
 
   quickshot web URL_OR_HTML [--viewport WIDTHxHEIGHT|mobile|desktop]
                 [--wait-for CSS] [--selector CSS | --full-page]
+  quickshot et PANE_ID [--socket PATH] [--workspace] [--viewport WIDTHxHEIGHT]
+                 [--expect TEXT]
   quickshot app rune|webkit PRIVATE_BRIDGE_DIRECTORY
   quickshot preview FRAME.png REFERENCE.png --size WIDTHxHEIGHT
   quickshot simulator BOOTED_DEVICE_UDID
@@ -64,6 +66,10 @@ function viewportFor(ibr, name='desktop') {
 async function capture(dir, positionals, options) {
   const [a,b] = positionals
   const file = join(dir, 'capture.png')
+  if (command === 'et') {
+    const {PNG} = require(require.resolve('pngjs',{paths:[fs.realpathSync(root)]}))
+    return require('./easy-terminal.cjs')({pane:a,options,tools,dir,PNG})
+  }
   const ibr = require(root)
   if (command === 'web') {
     const url = targetURL(a)
@@ -117,11 +123,12 @@ async function capture(dir, positionals, options) {
 async function main() {
   if (!command || ['help','-h','--help'].includes(command)) return console.log(usage)
   if (['status','windows'].includes(command)) return console.log(run(cli,[command,...args]))
-  const arity = new Map([['web',1],['app',2],['preview',2],['window',2],['simulator',1]])
+  const arity = new Map([['et',1],['web',1],['app',2],['preview',2],['window',2],['simulator',1]])
   check(arity.has(command), 'Unknown command. Run quickshot --help.')
   const string = {type:'string'}
   const {values,positionals} = parseArgs({args,allowPositionals:true,
-    options:{output:string,...(command==='preview' ? {size:string} : {}),
+    options:{output:string,...(command==='et' ? {socket:string,viewport:string,workspace:{type:'boolean'},expect:string} : {}),
+      ...(command==='preview' ? {size:string} : {}),
       ...(command==='web' ? {viewport:string,selector:string,
       'wait-for':string,'full-page':{type:'boolean'}} : {})}})
   check(positionals.length===arity.get(command) && positionals.every(Boolean),

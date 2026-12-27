@@ -532,9 +532,9 @@ struct CaptureCard: View {
             model.selection = item.id
             model.annotate(item)
         })
-        .draggable(item.url)
+        .onDrag { DragPayload.capture(item) }
         .contextMenu { ItemActions(item: item) }
-        .help("\(kindWord): \(item.url.lastPathComponent)")
+        .help("\(item.url.lastPathComponent) — Drag into another app")
         .accessibilityLabel("\(item.isMarked ? "Marked screenshot" : kindWord), \(time)\(item.isOnClipboard ? ", on clipboard" : "")")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("capture-card")
